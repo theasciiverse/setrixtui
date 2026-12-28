@@ -2,7 +2,7 @@
 # test uses, before the title is in the public catalog. Afterwards hub's own
 # smoke workflow does this. By hand: -f tag=v0.4.2+20260313-av.1
 
-# Runs by hand, after a release.
+# Runs by hand only, after a release.
 
 # Six machines, one title.
 
