@@ -12,6 +12,10 @@
 
 ---
 
+> This is the [Asciiverse](https://asciiverse.sh) edition, installed with
+> `av install setrixtui`. What differs from upstream is in
+> [PATCHES.md](PATCHES.md).
+
 ## Overview
 
 Setrixtui is a Setris/Sandtrix-style game in the terminal. Place coloured blocks; when they lock, they turn into sand. Clear lines by making a single colour connect the **left edge to the right edge** (8-neighbour, path can be diagonal). Matching piece colours and completing those spans scores points; remaining sand falls under gravity.
@@ -85,7 +89,7 @@ setrixtui --width 10 --height 24 --theme ./onedark.theme
 setrixtui -m timed --time-limit 180 -d hard --no-animation
 ```
 
-Playfield size is in **grid cells** (columns × rows). Default is 10×24. The game sizes the board to fit your terminal: in the menu, zooming out gives a larger playfield (up to 12×28); during play, the size is fixed. If the terminal is small, the board is reduced so everything fits.
+Playfield size is in **grid cells** (columns × rows). Default is 10×24. The game sizes the board to fit your terminal: in the menu, zooming out gives a larger playfield (up to 12×28); during play, the size is fixed. In a low terminal the blocks get smaller, so that the board stays high enough to play; 56x24 is the smallest good size.
 
 **Game over:** **R** restart, **Q** quit.
 
@@ -93,10 +97,10 @@ Playfield size is in **grid cells** (columns × rows). Default is 10×24. The ga
 
 ![Setrixtui layout](./assets/Screenshot_20260209-191136.png)
 
-- **Playfield** (left, bordered): each block is 6×6 “grains”; the board uses half-blocks (▀) so two grain rows map to one terminal row.
+- **Playfield** (left, bordered): each block is 6×6 “grains” from 50 terminal rows up, down to 3×3 in a low terminal; the board uses half-blocks (▀) so two grain rows map to one terminal row.
 - **Sidebar** (24 cols): **next-piece preview** with exact colours (1–3 pieces depending on difficulty), six sand colours, score, level, and in timed mode the remaining time. When autoplay is on, the next area shows an **AUTOPLAY** indicator instead.
 
-Rough size: playfield needs `(width×6 + 2)` columns and `(height×3 + 2)` rows including border, plus 24 columns for the sidebar.
+Rough size with 6×6 blocks: playfield needs `(width×6 + 2)` columns and `(height×3 + 2)` rows including border, plus 24 columns for the sidebar.
 
 ## Modes
 
@@ -108,20 +112,27 @@ Rough size: playfield needs `(width×6 + 2)` columns and `(height×3 + 2)` rows 
 
 ## Controls
 
-Movement keys repeat when held. Normal and vim-style bindings are supported.
+Movement keys repeat when held (in terminals that don't report key releases, at your keyboard's own repeat speed). Normal and vim-style bindings are supported.
 
 | Action     | Normal        | Vim    |
 |------------|---------------|--------|
 | Left       | ←             | h      |
 | Right      | →             | l      |
 | Rotate CW  | ↑             | k / i  |
-| Rotate CCW | (see --help)  | u      |
+| Rotate CCW |               | u      |
 | Soft drop  | ↓             | j      |
 | Hard drop  | Enter / Space | Space  |
 | Pause      | p             | p      |
 | Quit       | q / Esc       | q      |
 
 **P** toggles pause. On game over or win: **R** restart, **Q** quit.
+
+## High scores and log
+
+The best score of each mode is in `$XDG_STATE_HOME/setrixtui` (default
+`~/.local/state/setrixtui`; Windows `%LOCALAPPDATA%\setrixtui`). The autopilot's
+scores don't count. `LOG_LEVEL=info setrixtui 2>setrixtui.log` writes a log of
+the session.
 
 ## Theme and colours
 
