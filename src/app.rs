@@ -480,6 +480,10 @@ impl App {
         loop {
             let now = Instant::now();
             let dt_secs = now.duration_since(self.last_frame_time).as_secs_f32();
+            // The clock of a timed game stands still while it is paused
+            if self.screen == Screen::QuitMenu || (self.screen == Screen::Playing && self.paused) {
+                self.game_start += now.duration_since(self.last_frame_time);
+            }
             self.last_frame_time = now;
             self.state.tick_piece_visual(dt_secs);
             if self.screen == Screen::Menu {
@@ -569,6 +573,7 @@ impl App {
                 let elapsed = now.duration_since(self.game_start).as_secs();
                 if elapsed >= u64::from(self.args.time_limit) {
                     self.screen = Screen::GameOver;
+                    self.elapsed_secs_at_game_over = Some(elapsed);
                     self.game_over_reason = Some(GameOverReason::TimeUp);
                 }
             }
@@ -576,7 +581,7 @@ impl App {
             // High score update (during play for Endless/Timed; Clear is updated on win below)
             match self.args.mode {
                 crate::GameMode::Endless => {
-                    if self.state.score > self.high_score_endless {
+                    if !self.autoplay && self.state.score > self.high_score_endless {
                         self.high_score_endless = self.state.score;
                         self.new_high_score_this_game = true;
                         if !self.autoplay {
@@ -589,7 +594,7 @@ impl App {
                     }
                 }
                 crate::GameMode::Timed => {
-                    if self.state.score > self.high_score_timed {
+                    if !self.autoplay && self.state.score > self.high_score_timed {
                         self.high_score_timed = self.state.score;
                         self.new_high_score_this_game = true;
                         if !self.autoplay {
@@ -984,7 +989,7 @@ impl App {
 
             match self.args.mode {
                 crate::GameMode::Endless => {
-                    if self.state.score > self.high_score_endless {
+                    if !self.autoplay && self.state.score > self.high_score_endless {
                         self.high_score_endless = self.state.score;
                         self.new_high_score_this_game = true;
                         if !self.autoplay {
@@ -997,7 +1002,7 @@ impl App {
                     }
                 }
                 crate::GameMode::Timed => {
-                    if self.state.score > self.high_score_timed {
+                    if !self.autoplay && self.state.score > self.high_score_timed {
                         self.high_score_timed = self.state.score;
                         self.new_high_score_this_game = true;
                         if !self.autoplay {
@@ -1010,7 +1015,7 @@ impl App {
                     }
                 }
                 crate::GameMode::Clear => {
-                    if self.state.lines_cleared > self.high_score_clear {
+                    if !self.autoplay && self.state.lines_cleared > self.high_score_clear {
                         self.high_score_clear = self.state.lines_cleared;
                         self.new_high_score_this_game = true;
                         if !self.autoplay {
@@ -1038,7 +1043,7 @@ impl App {
             && self.game_start.elapsed() >= Duration::from_secs(u64::from(self.args.time_limit))
         {
             self.game_over_reason = Some(GameOverReason::TimeUp);
-            if self.state.score > self.high_score_timed {
+            if !self.autoplay && self.state.score > self.high_score_timed {
                 self.high_score_timed = self.state.score;
                 self.new_high_score_this_game = true;
                 if !self.autoplay {

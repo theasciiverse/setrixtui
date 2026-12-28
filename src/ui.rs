@@ -655,7 +655,7 @@ fn draw_menu(
 
 fn draw_pause_overlay(frame: &mut Frame, state: &GameState, area: Rect) {
     let popup_w = 28u16;
-    let popup_h = 5u16;
+    let popup_h = 6u16;
     let popup = Rect {
         x: area.x + area.width.saturating_sub(popup_w) / 2,
         y: area.y + area.height.saturating_sub(popup_h) / 2,
@@ -890,6 +890,11 @@ fn draw_playfield(
         }
     } else {
         format!(" Setrixtui  | Clears: {} ", state.clears)
+    };
+    // A narrow board has no room for the clears here; the sidebar has them too
+    let title = match title.rsplit_once(" | Clears") {
+        Some((start, _)) if title.len() + 2 > area.width as usize => start.to_string(),
+        _ => title,
     };
     let block = Block::default()
         .borders(Borders::ALL)
@@ -1273,7 +1278,9 @@ pub fn draw_quit_menu(frame: &mut Frame, state: &GameState, selected: crate::app
     // Clear background
     for y in quit_rect.y..quit_rect.y + quit_rect.height {
         for x in quit_rect.x..quit_rect.x + quit_rect.width {
-            frame.buffer_mut()[(x, y)].set_style(Style::default().bg(state.theme.bg));
+            frame.buffer_mut()[(x, y)]
+                .set_symbol(" ")
+                .set_style(Style::default().bg(state.theme.bg));
         }
     }
 

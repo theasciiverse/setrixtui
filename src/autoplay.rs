@@ -32,7 +32,7 @@ impl Bot {
 
         let (gw, gh) = state.playfield.grain_dims();
         let initial_gx = piece.gx;
-        let piece_color = piece.kind.color_index(state.high_color);
+        let piece_color = piece.color_index;
 
         // Snapshot the grid: 0=empty, color+1=occupied.
         let base_grid = snapshot_grid(&state.playfield, &state.frozen_grains, gw, gh);
