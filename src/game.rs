@@ -957,6 +957,10 @@ impl GameState {
             self.lines_cleared += num;
             self.clears += num;
             self.level = 1 + self.lines_cleared / 10;
+            crate::log::info!(
+                "clear", "+{amount} combo x{} score {} clears {} level {}",
+                self.combo_multiplier, self.score, self.clears, self.level
+            );
 
             self.line_clear_cells = clear_set.into_iter().collect();
             self.line_clear_in_progress = true;

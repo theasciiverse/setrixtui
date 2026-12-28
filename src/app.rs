@@ -99,6 +99,7 @@ pub struct App {
     /// itself. Without that every press counts as one step and the terminal's
     /// own key repeat does the rest.
     key_releases: bool,
+    game_over_logged: bool,
     keyboard_enhancements_enabled: bool,
     input_trace: Option<std::fs::File>,
     last_input_time: Instant,
@@ -194,6 +195,7 @@ impl App {
             repeat_state: None,
             last_repeat_fire: None,
             key_releases: false,
+            game_over_logged: false,
             keyboard_enhancements_enabled: false,
             input_trace,
             last_input_time: now,
@@ -266,6 +268,7 @@ impl App {
             self.base_tick_rate *= 1.5;
         }
 
+        self.log_board("game");
         if to_playing {
             self.screen = Screen::Playing;
         } else if prev_screen == Screen::Menu && self.autoplay {
@@ -337,6 +340,7 @@ impl App {
         action: Action,
         accepted: bool,
     ) {
+        crate::log::debug!("key", "{:?} {:?} {action:?} accepted={accepted}", key.kind, key.code);
         let Some(file) = self.input_trace.as_mut() else {
             return;
         };
@@ -353,6 +357,15 @@ impl App {
             self.key_releases,
         );
         let _ = file.flush();
+    }
+
+    fn log_board(&self, what: &str) {
+        crate::log::info!(
+            what, "{:?} {:?} board {}x{} grains {} key releases {} autoplay {}",
+            self.args.mode, self.args.difficulty,
+            self.state.playfield.width, self.state.playfield.height,
+            crate::game::grain_scale(), self.key_releases, self.autoplay
+        );
     }
 
     const fn action_uses_hold_repeat(action: Action) -> bool {
@@ -448,7 +461,9 @@ impl App {
             );
         }
 
+        self.log_board("start");
         let result = self.run_loop(&mut terminal);
+        crate::log::info!("quit", "score {} clears {}", self.state.score, self.state.clears);
 
         // Restore
         if self.keyboard_enhancements_enabled {
@@ -520,6 +535,14 @@ impl App {
                 self.line_clear_effect_process_time = None;
                 self.line_clear_started = None;
             }
+
+            if self.screen == Screen::GameOver && !self.game_over_logged {
+                crate::log::info!(
+                    "over", "{:?} score {} clears {}",
+                    self.game_over_reason, self.state.score, self.state.clears
+                );
+            }
+            self.game_over_logged = self.screen == Screen::GameOver;
 
             let mut rate = if self.args.relaxed {
                 self.base_tick_rate

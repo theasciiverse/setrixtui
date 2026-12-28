@@ -4,6 +4,7 @@ mod app;
 mod game;
 mod highscores;
 mod input;
+mod log;
 mod theme;
 mod ui;
 mod autoplay;
