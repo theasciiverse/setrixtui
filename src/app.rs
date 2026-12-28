@@ -18,11 +18,6 @@ use tachyonfx::Effect;
 const REPEAT_DELAY_MS: u64 = 80;
 /// ARR (Auto-Repeat Rate): time between repeated moves while holding.
 const REPEAT_INTERVAL_MS: u64 = 38;
-/// tmux/zellij do not reliably report release events. Allow enough time for the
-/// first internal repeat to start, then require much fresher same-direction
-/// signals so movement stops close to the actual release.
-const MULTIPLEXER_INITIAL_KEEPALIVE_MS: u64 = 110;
-const MULTIPLEXER_REPEAT_KEEPALIVE_MS: u64 = 72;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -100,9 +95,10 @@ pub struct App {
     base_tick_rate: f64,
     repeat_state: Option<(Action, Instant)>,
     last_repeat_fire: Option<Instant>,
-    last_repeat_signal: Option<Instant>,
-    multiplexer_repeat_armed: bool,
-    input_in_multiplexer: bool,
+    /// The terminal says when a key is let go, so the game can repeat a held key
+    /// itself. Without that every press counts as one step and the terminal's
+    /// own key repeat does the rest.
+    key_releases: bool,
     keyboard_enhancements_enabled: bool,
     input_trace: Option<std::fs::File>,
     last_input_time: Instant,
@@ -156,8 +152,6 @@ impl App {
         } else {
             false
         };
-        let input_in_multiplexer =
-            std::env::var_os("TMUX").is_some() || std::env::var_os("ZELLIJ").is_some();
         let input_trace = std::env::var_os("SETRIXTUI_INPUT_TRACE")
             .and_then(|path| OpenOptions::new().create(true).append(true).open(path).ok());
 
@@ -198,9 +192,7 @@ impl App {
             base_tick_rate: tick_rate,
             repeat_state: None,
             last_repeat_fire: None,
-            last_repeat_signal: None,
-            multiplexer_repeat_armed: false,
-            input_in_multiplexer,
+            key_releases: false,
             keyboard_enhancements_enabled: false,
             input_trace,
             last_input_time: now,
@@ -246,8 +238,6 @@ impl App {
         self.last_input_time = now;
         self.repeat_state = None;
         self.last_repeat_fire = None;
-        self.last_repeat_signal = None;
-        self.multiplexer_repeat_armed = false;
         self.line_clear_started = None;
         self.line_clear_effect = None;
         self.line_clear_effect_process_time = None;
@@ -301,15 +291,11 @@ impl App {
     fn clear_repeat_state(&mut self) {
         self.repeat_state = None;
         self.last_repeat_fire = None;
-        self.last_repeat_signal = None;
-        self.multiplexer_repeat_armed = false;
     }
 
-    fn seed_repeat_state(&mut self, action: Action, now: Instant, multiplexer_repeat_armed: bool) {
+    fn seed_repeat_state(&mut self, action: Action, now: Instant) {
         self.repeat_state = Some((action, now));
         self.last_repeat_fire = None;
-        self.last_repeat_signal = Some(now);
-        self.multiplexer_repeat_armed = multiplexer_repeat_armed;
     }
 
     fn tick_repeat(&mut self) {
@@ -320,25 +306,6 @@ impl App {
 
         if !Self::action_uses_hold_repeat(action) {
             return;
-        }
-
-        if self.input_in_multiplexer {
-            let Some(last_signal) = self.last_repeat_signal else {
-                self.clear_repeat_state();
-                return;
-            };
-            let keepalive_ms = if self.last_repeat_fire.is_none() {
-                MULTIPLEXER_INITIAL_KEEPALIVE_MS
-            } else {
-                MULTIPLEXER_REPEAT_KEEPALIVE_MS
-            };
-            if now.duration_since(last_signal) > Duration::from_millis(keepalive_ms) {
-                self.clear_repeat_state();
-                return;
-            }
-            if !self.multiplexer_repeat_armed {
-                return;
-            }
         }
 
         if now.duration_since(first) < Duration::from_millis(REPEAT_DELAY_MS) {
@@ -373,7 +340,7 @@ impl App {
         };
         let _ = writeln!(
             file,
-            "t={}ms kind={:?} code={:?} mods={:?} state={:?} action={:?} accepted={} mux={}",
+            "t={}ms kind={:?} code={:?} mods={:?} state={:?} action={:?} accepted={} releases={}",
             now.duration_since(self.game_start).as_millis(),
             key.kind,
             key.code,
@@ -381,7 +348,7 @@ impl App {
             key.state,
             action,
             accepted,
-            self.input_in_multiplexer,
+            self.key_releases,
         );
         let _ = file.flush();
     }
@@ -407,23 +374,14 @@ impl App {
             return true;
         }
 
-        if self.input_in_multiplexer {
-            return match self.repeat_state {
-                Some((last_action, _)) if last_action == action => {
-                    self.last_repeat_signal = Some(now);
-                    false
-                }
-                _ => {
-                    self.seed_repeat_state(action, now, true);
-                    true
-                }
-            };
+        if !self.key_releases {
+            return true;
         }
 
         match self.repeat_state {
             Some((last_action, _)) if last_action == action => false,
             _ => {
-                self.seed_repeat_state(action, now, true);
+                self.seed_repeat_state(action, now);
                 true
             }
         }
@@ -437,6 +395,7 @@ impl App {
             execute,
             terminal::{
                 EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, size,
+                supports_keyboard_enhancement,
             },
         };
 
@@ -444,18 +403,22 @@ impl App {
         let mut stdout = std::io::stdout();
         execute!(stdout, EnterAlternateScreen)?;
 
-        // `PushKeyboardEnhancementFlags` negotiates kitty keyboard protocol. tmux/zellij
-        // do not behave like a plain kitty-protocol endpoint, so keep multiplexers on
-        // conservative press-only handling.
-        if !self.input_in_multiplexer {
-            if execute!(
+        // Windows always reports key releases. Elsewhere only terminals with the
+        // kitty keyboard protocol do, so ask; tmux and zellij don't pass it on.
+        let in_multiplexer =
+            std::env::var_os("TMUX").is_some() || std::env::var_os("ZELLIJ").is_some();
+        if cfg!(windows) {
+            self.key_releases = true;
+        } else if !in_multiplexer
+            && matches!(supports_keyboard_enhancement(), Ok(true))
+            && execute!(
                 stdout,
                 PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::REPORT_EVENT_TYPES)
             )
             .is_ok()
-            {
-                self.keyboard_enhancements_enabled = true;
-            }
+        {
+            self.keyboard_enhancements_enabled = true;
+            self.key_releases = true;
         }
 
         let mut terminal =
@@ -629,13 +592,7 @@ impl App {
                             continue;
                         }
 
-                        let accepts_event_kind = if self.input_in_multiplexer && allow_repeat_input
-                        {
-                            key.kind == KeyEventKind::Press || key.kind == KeyEventKind::Repeat
-                        } else {
-                            key.kind == KeyEventKind::Press
-                        };
-                        if !accepts_event_kind {
+                        if key.kind != KeyEventKind::Press {
                             self.trace_input_event(input_now, key, action, false);
                             continue;
                         }
