@@ -19,22 +19,17 @@ const CELL_WIDTH: u16 = 1;
 const CELL_HEIGHT: u16 = 1;
 /// Playfield grid size in terminal cells (border + grid) for given grid dimensions.
 fn playfield_pixel_size(width: u16, height: u16) -> (u16, u16) {
-    let scale = crate::game::GRAIN_SCALE as u16;
+    let scale = crate::game::grain_scale() as u16;
     let gw = width * scale;
     let gh = height * scale;
-    (gw + 2, (gh / 2) + 2)
+    (gw + 2, gh.div_ceil(2) + 2)
 }
 
-/// Max playfield size (width, height) in grid cells that fit in the given terminal size.
-/// Used so --width/--height are clamped and the board + border fit on screen.
-pub fn max_playfield_cells_for_terminal(term_cols: u16, term_rows: u16) -> (u16, u16) {
-    let scale = crate::game::GRAIN_SCALE as u16;
-    let max_pf_w = term_cols.saturating_sub(2).saturating_sub(SIDEBAR_WIDTH);
-    let max_pf_h = term_rows.saturating_sub(2);
-    let max_width = max_pf_w / scale;
-    let max_height = max_pf_h / (scale / 2);
-    (max_width, max_height)
-}
+/// Blocks a board should be high before its grains get any bigger. Upstream
+/// always uses 6x6 grains, which leaves a 30-row terminal nine rows of blocks.
+const GOOD_PLAYFIELD_HEIGHT: u16 = 16;
+/// Smallest grains per block side: below this sand stops looking like sand.
+const MIN_GRAIN_SCALE: u16 = 3;
 
 /// Minimum playfield size (grid cells). Zooming out can increase size up to MAX.
 pub const MIN_PLAYFIELD_WIDTH: u16 = 10;
@@ -43,12 +38,29 @@ pub const MIN_PLAYFIELD_HEIGHT: u16 = 24;
 pub const MAX_PLAYFIELD_WIDTH: u16 = 12;
 pub const MAX_PLAYFIELD_HEIGHT: u16 = 28;
 
-/// Playfield size that fits the terminal: at most MAX, at least 1. When terminal is small we go below MIN so content always fits (no squeeze).
-pub fn playfield_size_for_terminal_clamped(term_cols: u16, term_rows: u16) -> (u16, u16) {
-    let (max_w, max_h) = max_playfield_cells_for_terminal(term_cols, term_rows);
-    let w = max_w.min(MAX_PLAYFIELD_WIDTH).max(1);
-    let h = max_h.min(MAX_PLAYFIELD_HEIGHT).max(1);
-    (w, h)
+/// Playfield size and grains per block side that fit the terminal: the biggest
+/// blocks that still leave a board of a good height and the least width, else
+/// the smallest ones. At most MAX, at least 1.
+pub fn playfield_size_for_terminal(term_cols: u16, term_rows: u16) -> (u16, u16, usize) {
+    let fit = |scale: u16| {
+        let w = term_cols.saturating_sub(2 + SIDEBAR_WIDTH) / scale;
+        let h = term_rows.saturating_sub(2) * 2 / scale;
+        (w, h)
+    };
+    let full = crate::game::FULL_GRAIN_SCALE as u16;
+    let scale = (MIN_GRAIN_SCALE..=full)
+        .rev()
+        .find(|&scale| {
+            let (w, h) = fit(scale);
+            w >= MIN_PLAYFIELD_WIDTH && h >= GOOD_PLAYFIELD_HEIGHT
+        })
+        .unwrap_or(MIN_GRAIN_SCALE);
+    let (w, h) = fit(scale);
+    (
+        w.clamp(1, MAX_PLAYFIELD_WIDTH),
+        h.clamp(1, MAX_PLAYFIELD_HEIGHT),
+        scale as usize,
+    )
 }
 
 /// Color for playfield size indicator: red = minimum, yellow = okay, green = good.
@@ -113,7 +125,7 @@ fn clearing_buffer_positions(
 }
 
 fn apply_shading(color: Color, gx: usize, gy: usize, state: &GameState) -> Color {
-    let s = crate::game::GRAIN_SCALE;
+    let s = crate::game::grain_scale();
     let lx = gx % s;
     let ly = gy % s;
 
@@ -377,9 +389,9 @@ fn draw_menu(
 ) {
     let popup_w = 48u16;
     let popup_h = if menu_playfield_size.is_some() {
-        22
+        24
     } else {
-        20
+        22
     };
     let popup = Rect {
         x: area.x + area.width.saturating_sub(popup_w) / 2,
@@ -520,7 +532,6 @@ fn draw_menu(
     let mut lines = vec![Line::from(""), title, ratman_tag, Line::from("")];
     if let Some(line) = playfield_size_line {
         lines.push(line);
-        lines.push(Line::from(""));
     }
     lines.extend([
         Line::from(""),
@@ -892,7 +903,7 @@ fn draw_playfield(
         x: inner.x,
         y: inner.y,
         width: (gw as u16).min(inner.width),
-        height: ((gh / 2) as u16).min(inner.height),
+        height: (gh.div_ceil(2) as u16).min(inner.height),
     };
 
     let clear_set: std::collections::HashSet<(usize, usize)> =
@@ -979,9 +990,9 @@ fn get_piece_at_grain(state: &GameState, gx: usize, gy: usize) -> Option<Color> 
             .unwrap_or_else(|| piece.cell_grain_origins());
         for (pgx, pgy) in origins {
             if gx as i32 >= pgx
-                && (gx as i32) < pgx + crate::game::GRAIN_SCALE as i32
+                && (gx as i32) < pgx + crate::game::grain_scale() as i32
                 && gy as i32 >= pgy
-                && (gy as i32) < pgy + crate::game::GRAIN_SCALE as i32
+                && (gy as i32) < pgy + crate::game::grain_scale() as i32
             {
                 let color = state.theme.sand_color(piece.color_index);
                 return Some(apply_shading(color, gx, gy, state));
@@ -1017,15 +1028,20 @@ fn draw_sidebar(
     // Free-floating sections with their own borders; vertical layout with small gaps
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(8), // Next (border + title + preview)
-            Constraint::Length(1), // gap
-            Constraint::Length(5), // Colours (border + title + strip)
-            Constraint::Length(1), // gap
-            Constraint::Length(8), // Stats (border + score, best, level, clears)
-            Constraint::Length(1), // gap
-            Constraint::Length(6), // Combo (border + combo number + timer bar)
-        ])
+        .constraints(if area.height >= 30 {
+            [
+                Constraint::Length(8), // Next (border + title + preview)
+                Constraint::Length(1), // gap
+                Constraint::Length(5), // Colours (border + title + strip)
+                Constraint::Length(1), // gap
+                Constraint::Length(8), // Stats (border + score, best, level, clears)
+                Constraint::Length(1), // gap
+                Constraint::Length(6), // Combo (border + combo number + timer bar)
+            ]
+        } else {
+            // The same boxes without their empty lines, for low terminals
+            [5, 0, 4, 0, 6, 0, 4].map(Constraint::Length)
+        })
         .split(area);
 
     // --- Next Piece (own border) ---
@@ -1282,5 +1298,20 @@ pub fn draw_quit_menu(frame: &mut Frame, state: &GameState, selected: crate::app
         let rx = inner.x + (inner.width.saturating_sub(label.len() as u16)) / 2;
         let ry = inner.y + 1 + i as u16 * 2;
         frame.buffer_mut().set_string(rx, ry, label, style);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::playfield_size_for_terminal;
+
+    #[test]
+    fn blocks_shrink_only_on_low_terminals() {
+        assert_eq!(playfield_size_for_terminal(100, 76), (12, 24, 6));
+        assert_eq!(playfield_size_for_terminal(100, 50), (12, 16, 6));
+        assert_eq!(playfield_size_for_terminal(100, 40), (12, 19, 4));
+        assert_eq!(playfield_size_for_terminal(100, 30), (12, 18, 3));
+        assert_eq!(playfield_size_for_terminal(80, 24), (12, 14, 3));
+        assert_eq!(playfield_size_for_terminal(5, 2), (1, 1, 3));
     }
 }

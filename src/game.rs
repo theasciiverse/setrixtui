@@ -3,14 +3,31 @@
 use crate::theme::Theme;
 use ratatui::style::Color;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 use fastrand::Rng;
 
-/// Scale factor: each tetromino block is `GRAIN_SCALE` x `GRAIN_SCALE` grains.
-pub const GRAIN_SCALE: usize = 6;
+/// Grains along the side of a block on a tall terminal. Falling speed and
+/// points are measured in these, so they are the same at every size.
+pub const FULL_GRAIN_SCALE: usize = 6;
+
+static SCALE: AtomicUsize = AtomicUsize::new(FULL_GRAIN_SCALE);
+
+/// Scale factor: each tetromino block is `grain_scale()` x `grain_scale()` grains.
+#[inline]
+pub fn grain_scale() -> usize {
+    SCALE.load(Ordering::Relaxed)
+}
+
+/// Only right before a new `GameState`: a board keeps its scale.
+pub fn set_grain_scale(scale: usize) {
+    SCALE.store(scale, Ordering::Relaxed);
+}
 
 /// Spawn zone: top N physical rows.
-const SPAWN_ZONE_ROWS: usize = 2 * GRAIN_SCALE;
+fn spawn_zone_rows() -> usize {
+    2 * grain_scale()
+}
 
 /// After this many move/rotate resets, piece locks on next land immediately.
 const LOCK_DELAY_RESET_LIMIT: u32 = 15;
@@ -105,7 +122,7 @@ impl Piece {
 
     /// Same as cell_grain_origins but with explicit offset (for smooth visual drawing).
     pub fn cell_grain_origins_at(&self, ox: i32, oy: i32) -> [(i32, i32); 4] {
-        let s = GRAIN_SCALE as i32;
+        let s = grain_scale() as i32;
         if self.kind == TetrominoKind::O {
             return [(ox, oy), (ox + s, oy), (ox, oy + s), (ox + s, oy + s)];
         }
@@ -119,8 +136,8 @@ impl Piece {
         for (i, (dx, dy)) in cells.iter().enumerate() {
             let (rdx, rdy) = rotate_cell(*dx, *dy, r, cx, cy);
             out[i] = (
-                ox + (rdx as i32 * GRAIN_SCALE as i32),
-                oy + (rdy as i32 * GRAIN_SCALE as i32),
+                ox + (rdx as i32 * grain_scale() as i32),
+                oy + (rdy as i32 * grain_scale() as i32),
             );
         }
         out
@@ -160,7 +177,7 @@ pub struct Playfield {
 impl Playfield {
     pub fn new(width: u16, height: u16) -> Self {
         let (w, h) = (width as usize, height as usize);
-        let (gw, gh) = (w * GRAIN_SCALE, h * GRAIN_SCALE);
+        let (gw, gh) = (w * grain_scale(), h * grain_scale());
         let rows = (0..gh).map(|_| vec![Cell::Empty; gw]).collect();
         Self {
             width: w,
@@ -173,7 +190,7 @@ impl Playfield {
     /// Get actual grain dimensions.
     #[inline]
     pub fn grain_dims(&self) -> (usize, usize) {
-        (self.width * GRAIN_SCALE, self.height * GRAIN_SCALE)
+        (self.width * grain_scale(), self.height * grain_scale())
     }
 
     #[inline]
@@ -202,8 +219,8 @@ impl Playfield {
         let (gw, gh) = self.grain_dims();
 
         for (gx_origin, gy_origin) in origins {
-            for dy in 0..GRAIN_SCALE as i32 {
-                for dx in 0..GRAIN_SCALE as i32 {
+            for dy in 0..grain_scale() as i32 {
+                for dx in 0..grain_scale() as i32 {
                     let gx = gx_origin + dx;
                     let gy = gy_origin + dy;
 
@@ -233,8 +250,8 @@ impl Playfield {
         // Also check against frozen grains
         let origins = piece.cell_grain_origins();
         for (gx_origin, gy_origin) in origins {
-            for dy in 0..GRAIN_SCALE as i32 {
-                for dx in 0..GRAIN_SCALE as i32 {
+            for dy in 0..grain_scale() as i32 {
+                for dx in 0..grain_scale() as i32 {
                     let gx = gx_origin + dx;
                     let gy = gy_origin + dy;
                     if gy >= 0 {
@@ -363,9 +380,9 @@ impl Playfield {
         moved
     }
 
-    /// Game over if any sand in spawn zone (top SPAWN_ZONE_ROWS).
+    /// Game over if any sand in spawn zone (top `spawn_zone_rows()`).
     pub fn game_over(&self) -> bool {
-        self.topmost_sand_y().map_or(false, |y| y < SPAWN_ZONE_ROWS)
+        self.topmost_sand_y().map_or(false, |y| y < spawn_zone_rows())
     }
 
     /// Minimum (topmost) row index that contains any sand. None if playfield has no sand.
@@ -463,6 +480,8 @@ pub struct GameState {
     pub crumble_delay_ticks: u32,
     pub combo_multiplier: u32,
     pub combo_timer_ticks: u32,
+    /// Collects gravity ticks: smaller blocks fall fewer grains, at the same speed in blocks.
+    gravity_steps: usize,
     /// Visual position (grain coords) for smooth sliding; interpolates toward piece.gx/gy each frame.
     piece_visual_gx: f32,
     piece_visual_gy: f32,
@@ -533,6 +552,7 @@ impl GameState {
             crumble_delay_ticks: 0,
             combo_multiplier: 1,
             combo_timer_ticks: 0,
+            gravity_steps: 0,
             piece_visual_gx: vx,
             piece_visual_gy: vy,
             last_spawn_color: Some(c1),
@@ -567,7 +587,7 @@ impl GameState {
 
     pub fn spawn_piece(width: u16, _height: u16, kind: TetrominoKind, color_index: u8) -> Piece {
         let w = width as i32;
-        let s = GRAIN_SCALE as i32;
+        let s = grain_scale() as i32;
         Piece {
             kind,
             gx: (w / 2 - 1).max(0) * s,
@@ -582,6 +602,11 @@ impl GameState {
         if self.game_over || self.line_clear_in_progress || self.is_spawn_delay(now) {
             return;
         }
+        self.gravity_steps += grain_scale();
+        if self.gravity_steps < FULL_GRAIN_SCALE {
+            return;
+        }
+        self.gravity_steps -= FULL_GRAIN_SCALE;
         if let Some(ref mut piece) = self.piece {
             piece.gy += 1;
             let can_place = self.playfield.can_place_with_frozen(piece, &self.frozen_grains);
@@ -635,9 +660,9 @@ impl GameState {
             return;
         }
         if let Some(ref mut piece) = self.piece {
-            piece.gx -= GRAIN_SCALE as i32;
+            piece.gx -= grain_scale() as i32;
             if !self.playfield.can_place_with_frozen(piece, &self.frozen_grains) {
-                piece.gx += GRAIN_SCALE as i32;
+                piece.gx += grain_scale() as i32;
             }
         }
     }
@@ -647,9 +672,9 @@ impl GameState {
             return;
         }
         if let Some(ref mut piece) = self.piece {
-            piece.gx += GRAIN_SCALE as i32;
+            piece.gx += grain_scale() as i32;
             if !self.playfield.can_place_with_frozen(piece, &self.frozen_grains) {
-                piece.gx -= GRAIN_SCALE as i32;
+                piece.gx -= grain_scale() as i32;
             }
         }
     }
@@ -693,7 +718,7 @@ impl GameState {
             } else {
                 self.lock_delay_started = None;
                 self.lock_delay_resets = 0;
-                self.score += 1;
+                self.score += (FULL_GRAIN_SCALE / grain_scale()) as u32;
             }
         }
     }
@@ -717,7 +742,7 @@ impl GameState {
             }
             
             let dist_grains = (pgy - piece.gy).max(0) as u32;
-            self.score += (dist_grains / GRAIN_SCALE as u32) * 2;
+            self.score += (dist_grains / grain_scale() as u32) * 2;
             
             if let Some(ref mut p_ref) = self.piece {
                 p_ref.gy = pgy;
@@ -737,8 +762,8 @@ impl GameState {
         // Instead of writing to the playfield instantly, we move grains to the frozen buffer.
         // This makes the piece "freeze" in place before dissolving.
         for (gx, gy) in piece.cell_grain_origins() {
-            for dy in 0..GRAIN_SCALE as i32 {
-                for dx in 0..GRAIN_SCALE as i32 {
+            for dy in 0..grain_scale() as i32 {
+                for dx in 0..grain_scale() as i32 {
                     let px = gx + dx;
                     let py = gy + dy;
 
@@ -746,14 +771,14 @@ impl GameState {
                     if px >= 0 && py >= 0 {
                         let tx = px as usize;
                         let ty = py as usize;
-                        if tx < self.playfield.width * GRAIN_SCALE
-                            && ty < self.playfield.height * GRAIN_SCALE
+                        if tx < self.playfield.width * grain_scale()
+                            && ty < self.playfield.height * grain_scale()
                         {
                             // --- L-SHADOW TAGGING ---
                             // Bottom row OR Right column of each 6x6 block cell is a shadow grain.
                             // This creates persistent edge separation.
                             let is_shadow =
-                                (dy == GRAIN_SCALE as i32 - 1) || (dx == GRAIN_SCALE as i32 - 1);
+                                (dy == grain_scale() as i32 - 1) || (dx == grain_scale() as i32 - 1);
 
                             self.frozen_grains.push(FrozenGrain {
                                 x: tx,
@@ -798,7 +823,7 @@ impl GameState {
             self.game_over = true;
             return;
         }
-        if self.frozen_grains.iter().any(|g| g.y < SPAWN_ZONE_ROWS) {
+        if self.frozen_grains.iter().any(|g| g.y < spawn_zone_rows()) {
             self.game_over = true;
         }
     }
@@ -924,7 +949,8 @@ impl GameState {
             self.combo_multiplier = (self.combo_multiplier + 1).min(10);
             self.combo_timer_ticks = 90; // 1.5s at 60Hz
 
-            let pixel_score = clear_set.len() as u32;
+            let full = FULL_GRAIN_SCALE * FULL_GRAIN_SCALE;
+            let pixel_score = (clear_set.len() * full / (grain_scale() * grain_scale())) as u32;
             let amount = pixel_score * self.combo_multiplier;
 
             self.score += amount;
@@ -945,8 +971,8 @@ impl GameState {
                 self.line_clear_cells[0]
             } else {
                 (
-                    (self.playfield.width * GRAIN_SCALE) / 2,
-                    (self.playfield.height * GRAIN_SCALE) / 2,
+                    (self.playfield.width * grain_scale()) / 2,
+                    (self.playfield.height * grain_scale()) / 2,
                 )
             };
 

@@ -4,7 +4,7 @@
 //! horizontal color bands that can span left-to-right for clears.
 //! Uses a lightweight grid snapshot — never clones GameState.
 
-use crate::game::{Cell, GameState, GRAIN_SCALE};
+use crate::game::{Cell, GameState, grain_scale};
 use crate::input::Action;
 use std::collections::{HashSet, VecDeque};
 
@@ -45,7 +45,7 @@ impl Bot {
         };
 
         // Column step range (in block units) relative to current piece.
-        let blocks_wide = gw as i32 / GRAIN_SCALE as i32;
+        let blocks_wide = gw as i32 / grain_scale() as i32;
         let min_step = -blocks_wide - 1;
         let max_step = blocks_wide + 1;
 
@@ -54,11 +54,11 @@ impl Bot {
             test_piece.rotation = r;
 
             for step in min_step..=max_step {
-                let target_gx = initial_gx + step * GRAIN_SCALE as i32;
+                let target_gx = initial_gx + step * grain_scale() as i32;
 
                 // Quick bounds reject.
-                if target_gx < -(GRAIN_SCALE as i32 * 2)
-                    || target_gx > gw as i32 + GRAIN_SCALE as i32
+                if target_gx < -(grain_scale() as i32 * 2)
+                    || target_gx > gw as i32 + grain_scale() as i32
                 {
                     continue;
                 }
@@ -123,7 +123,7 @@ fn build_actions(cur_rot: u8, target_rot: u8, cur_gx: i32, target_gx: i32) -> Ve
 
     // Lateral movement.
     let diff = target_gx - cur_gx;
-    let steps = diff / GRAIN_SCALE as i32;
+    let steps = diff / grain_scale() as i32;
     if steps < 0 {
         for _ in 0..steps.abs() {
             actions.push_back(Action::MoveLeft);
@@ -168,8 +168,8 @@ fn snapshot_grid(
 /// Check if a piece fits on the flat grid.
 fn can_place_on_grid(grid: &[u8], gw: usize, gh: usize, piece: &crate::game::Piece) -> bool {
     for (gx_o, gy_o) in piece.cell_grain_origins() {
-        for dy in 0..GRAIN_SCALE as i32 {
-            for dx in 0..GRAIN_SCALE as i32 {
+        for dy in 0..grain_scale() as i32 {
+            for dx in 0..grain_scale() as i32 {
                 let gx = gx_o + dx;
                 let gy = gy_o + dy;
                 if gx < 0 || gx >= gw as i32 || gy >= gh as i32 {
@@ -190,8 +190,8 @@ fn can_place_on_grid(grid: &[u8], gw: usize, gh: usize, piece: &crate::game::Pie
 /// Stamp piece grains onto the grid.
 fn stamp_piece(grid: &mut [u8], gw: usize, gh: usize, piece: &crate::game::Piece, color: u8) {
     for (gx_o, gy_o) in piece.cell_grain_origins() {
-        for dy in 0..GRAIN_SCALE as i32 {
-            for dx in 0..GRAIN_SCALE as i32 {
+        for dy in 0..grain_scale() as i32 {
+            for dx in 0..grain_scale() as i32 {
                 let gx = gx_o + dx;
                 let gy = gy_o + dy;
                 if gx >= 0 && gx < gw as i32 && gy >= 0 && gy < gh as i32 {
